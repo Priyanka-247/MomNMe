@@ -10,6 +10,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
+IS_VERCEL = bool(os.getenv("VERCEL"))
+DEFAULT_STORAGE_DIR = "/tmp/private_storage" if IS_VERCEL else str(BASE_DIR / "private_storage")
+DEFAULT_DB_URL = (
+    "sqlite:////tmp/momnme_dev.db"
+    if IS_VERCEL
+    else f"sqlite:///{(BASE_DIR / 'momnme_dev.db').as_posix()}"
+)
 
 
 class Settings(BaseSettings):
@@ -19,15 +26,15 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    APP_ENV: str = "development"
+    APP_ENV: str = "production" if IS_VERCEL else "development"
     APP_NAME: str = "MomNMe!"
     API_PREFIX: str = "/api/v1"
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
     SECRET_KEY: str = "momnme-dev-secret-change-in-production-32bytes"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days for local dev convenience
 
-    # Database: Supabase PostgreSQL in prod, local SQLite fallback in dev
-    DATABASE_URL: str = f"sqlite:///{(BASE_DIR / 'momnme_dev.db').as_posix()}"
+    # Database: Supabase PostgreSQL in prod, writable /tmp SQLite fallback on Vercel if unset
+    DATABASE_URL: str = DEFAULT_DB_URL
 
     # Supabase (Central Backend)
     SUPABASE_URL: str = ""
@@ -51,11 +58,15 @@ class Settings(BaseSettings):
 
     # File Storage
     MAX_UPLOAD_SIZE_MB: int = 15
-    PRIVATE_STORAGE_DIR: str = str(BASE_DIR / "private_storage")
+    PRIVATE_STORAGE_DIR: str = DEFAULT_STORAGE_DIR
 
     @property
     def cors_origin_list(self) -> List[str]:
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        origins = [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        vercel_url = os.getenv("VERCEL_URL")
+        if vercel_url:
+            origins.append(f"https://{vercel_url}")
+        return list(dict.fromkeys(origins))
 
     @property
     def is_supabase_configured(self) -> bool:

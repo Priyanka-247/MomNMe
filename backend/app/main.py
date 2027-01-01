@@ -51,6 +51,7 @@ app.add_middleware(
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health_check():
     return {
         "status": "ok",

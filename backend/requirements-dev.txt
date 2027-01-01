@@ -1,0 +1,10 @@
+# Optional / worker / OCR / local testing dependencies
+-r requirements.txt
+alembic>=1.13.3
+pymupdf>=1.24.10
+pandas>=2.2.3
+numpy>=2.1.0
+firebase-admin>=6.5.0
+celery>=5.4.0
+redis>=5.1.0
+pytest>=8.3.3
