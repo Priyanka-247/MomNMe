@@ -22,17 +22,28 @@ BEGIN
 END;
 $$;
 
+REVOKE EXECUTE ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
--- Helper: check if authenticated user is an approved partner with a specific permission
-CREATE OR REPLACE FUNCTION public.partner_has_permission(target_mother_id UUID, perm_column TEXT)
-RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER STABLE AS $$
+-- Helper: kept in non-exposed `private` schema so PostgREST Data API cannot invoke it directly
+CREATE SCHEMA IF NOT EXISTS private;
+REVOKE ALL ON SCHEMA private FROM PUBLIC, anon;
+GRANT USAGE ON SCHEMA private TO authenticated;
+
+CREATE OR REPLACE FUNCTION private.partner_has_permission(target_mother_id UUID, perm_column TEXT)
+RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER STABLE SET search_path = public AS $$
 DECLARE
   allowed BOOLEAN := FALSE;
+  caller_id UUID := (SELECT auth.uid());
 BEGIN
+  IF caller_id IS NULL THEN
+    RETURN FALSE;
+  END IF;
+
   SELECT CASE perm_column
     WHEN 'pregnancy_progress' THEN pp.share_pregnancy_progress
     WHEN 'appointments' THEN pp.share_appointments
@@ -45,13 +56,16 @@ BEGIN
   FROM public.partner_relationships pr
   JOIN public.partner_permissions pp ON pp.relationship_id = pr.id
   WHERE pr.mother_id = target_mother_id
-    AND pr.partner_id = auth.uid()
+    AND pr.partner_id = caller_id
     AND pr.status = 'approved'
   LIMIT 1;
 
   RETURN COALESCE(allowed, FALSE);
 END;
 $$;
+
+REVOKE EXECUTE ON FUNCTION private.partner_has_permission(UUID, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION private.partner_has_permission(UUID, TEXT) TO authenticated;
 
 -- Enable RLS on all sensitive user tables
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
@@ -104,18 +118,21 @@ ALTER TABLE public.ai_conversations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ai_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ai_tool_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.domain_event_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.medicine_logs ENABLE ROW LEVEL SECURITY;
 
--- Reference catalogs are read-only for authenticated users
+-- Reference catalogs are read-only
 ALTER TABLE public.food_catalog ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.food_nutrients ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.warning_rules ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "food_catalog_read" ON public.food_catalog FOR SELECT USING (TRUE);
-CREATE POLICY "food_nutrients_read" ON public.food_nutrients FOR SELECT USING (TRUE);
-CREATE POLICY "warning_rules_read" ON public.warning_rules FOR SELECT USING (is_active = TRUE);
+CREATE POLICY "food_catalog_read" ON public.food_catalog FOR SELECT TO anon, authenticated USING (TRUE);
+CREATE POLICY "food_nutrients_read" ON public.food_nutrients FOR SELECT TO anon, authenticated USING (TRUE);
+CREATE POLICY "warning_rules_read" ON public.warning_rules FOR SELECT TO anon, authenticated USING (is_active = TRUE);
 
 -- Profiles: own read/write only
-CREATE POLICY "profiles_own" ON public.profiles FOR ALL USING (id = auth.uid()) WITH CHECK (id = auth.uid());
+CREATE POLICY "profiles_own" ON public.profiles FOR ALL TO authenticated
+  USING (id = (SELECT auth.uid()))
+  WITH CHECK (id = (SELECT auth.uid()));
 
 -- Standard owner-only policies
 DO $$
@@ -131,56 +148,59 @@ DECLARE
     'mother_sleep','breastfeeding_logs','baby_growth','baby_feeding','baby_sleep',
     'baby_diaper_logs','baby_vaccinations','health_timeline_events',
     'notification_actions','notification_preferences','ai_conversations',
-    'ai_messages','ai_tool_logs','domain_event_outbox'
+    'ai_messages','ai_tool_logs','domain_event_outbox','medicine_logs'
   ];
 BEGIN
   FOREACH tbl IN ARRAY owner_tables LOOP
-    EXECUTE format('CREATE POLICY "%I_owner_all" ON public.%I FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());', tbl, tbl);
+    EXECUTE format(
+      'CREATE POLICY "%I_owner_all" ON public.%I FOR ALL TO authenticated USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));',
+      tbl, tbl
+    );
   END LOOP;
 END $$;
 
 -- Partner-shareable tables (mother owns all; approved partner has SELECT only if permitted)
-CREATE POLICY "pregnancy_owner" ON public.pregnancy_profiles FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
-CREATE POLICY "pregnancy_partner_read" ON public.pregnancy_profiles FOR SELECT USING (public.partner_has_permission(user_id, 'pregnancy_progress'));
+CREATE POLICY "pregnancy_owner" ON public.pregnancy_profiles FOR ALL TO authenticated USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));
+CREATE POLICY "pregnancy_partner_read" ON public.pregnancy_profiles FOR SELECT TO authenticated USING (private.partner_has_permission(user_id, 'pregnancy_progress'));
 
-CREATE POLICY "appointments_owner" ON public.appointments FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
-CREATE POLICY "appointments_partner_read" ON public.appointments FOR SELECT USING (public.partner_has_permission(user_id, 'appointments'));
+CREATE POLICY "appointments_owner" ON public.appointments FOR ALL TO authenticated USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));
+CREATE POLICY "appointments_partner_read" ON public.appointments FOR SELECT TO authenticated USING (private.partner_has_permission(user_id, 'appointments'));
 
-CREATE POLICY "meal_plans_owner" ON public.meal_plans FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
-CREATE POLICY "meal_plans_partner_read" ON public.meal_plans FOR SELECT USING (public.partner_has_permission(user_id, 'food_schedule'));
+CREATE POLICY "meal_plans_owner" ON public.meal_plans FOR ALL TO authenticated USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));
+CREATE POLICY "meal_plans_partner_read" ON public.meal_plans FOR SELECT TO authenticated USING (private.partner_has_permission(user_id, 'food_schedule'));
 
-CREATE POLICY "meal_plan_items_owner" ON public.meal_plan_items FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
-CREATE POLICY "meal_plan_items_partner_read" ON public.meal_plan_items FOR SELECT USING (public.partner_has_permission(user_id, 'food_schedule'));
+CREATE POLICY "meal_plan_items_owner" ON public.meal_plan_items FOR ALL TO authenticated USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));
+CREATE POLICY "meal_plan_items_partner_read" ON public.meal_plan_items FOR SELECT TO authenticated USING (private.partner_has_permission(user_id, 'food_schedule'));
 
-CREATE POLICY "nutrition_reports_owner" ON public.nutrition_weekly_reports FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
-CREATE POLICY "nutrition_reports_partner_read" ON public.nutrition_weekly_reports FOR SELECT USING (public.partner_has_permission(user_id, 'nutrition_progress'));
+CREATE POLICY "nutrition_reports_owner" ON public.nutrition_weekly_reports FOR ALL TO authenticated USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));
+CREATE POLICY "nutrition_reports_partner_read" ON public.nutrition_weekly_reports FOR SELECT TO authenticated USING (private.partner_has_permission(user_id, 'nutrition_progress'));
 
-CREATE POLICY "baby_profiles_owner" ON public.baby_profiles FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
-CREATE POLICY "baby_profiles_partner_read" ON public.baby_profiles FOR SELECT USING (public.partner_has_permission(user_id, 'baby_development'));
+CREATE POLICY "baby_profiles_owner" ON public.baby_profiles FOR ALL TO authenticated USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));
+CREATE POLICY "baby_profiles_partner_read" ON public.baby_profiles FOR SELECT TO authenticated USING (private.partner_has_permission(user_id, 'baby_development'));
 
-CREATE POLICY "baby_milestones_owner" ON public.baby_milestones FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
-CREATE POLICY "baby_milestones_partner_read" ON public.baby_milestones FOR SELECT USING (public.partner_has_permission(user_id, 'baby_development'));
+CREATE POLICY "baby_milestones_owner" ON public.baby_milestones FOR ALL TO authenticated USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));
+CREATE POLICY "baby_milestones_partner_read" ON public.baby_milestones FOR SELECT TO authenticated USING (private.partner_has_permission(user_id, 'baby_development'));
 
-CREATE POLICY "notifications_owner" ON public.notifications FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
-CREATE POLICY "notifications_partner_read" ON public.notifications FOR SELECT USING (
-  notification_type IN ('appointment','food','vaccination') AND public.partner_has_permission(user_id, 'reminders')
+CREATE POLICY "notifications_owner" ON public.notifications FOR ALL TO authenticated USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));
+CREATE POLICY "notifications_partner_read" ON public.notifications FOR SELECT TO authenticated USING (
+  notification_type IN ('appointment','food','vaccination') AND private.partner_has_permission(user_id, 'reminders')
 );
 
 -- Partner invitations & relationships
-CREATE POLICY "invitations_mother_all" ON public.partner_invitations FOR ALL USING (mother_id = auth.uid()) WITH CHECK (mother_id = auth.uid());
-CREATE POLICY "relationships_select" ON public.partner_relationships FOR SELECT USING (mother_id = auth.uid() OR partner_id = auth.uid());
-CREATE POLICY "relationships_mother_update" ON public.partner_relationships FOR UPDATE USING (mother_id = auth.uid());
-CREATE POLICY "relationships_mother_delete" ON public.partner_relationships FOR DELETE USING (mother_id = auth.uid());
+CREATE POLICY "invitations_mother_all" ON public.partner_invitations FOR ALL TO authenticated USING (mother_id = (SELECT auth.uid())) WITH CHECK (mother_id = (SELECT auth.uid()));
+CREATE POLICY "relationships_select" ON public.partner_relationships FOR SELECT TO authenticated USING (mother_id = (SELECT auth.uid()) OR partner_id = (SELECT auth.uid()));
+CREATE POLICY "relationships_mother_update" ON public.partner_relationships FOR UPDATE TO authenticated USING (mother_id = (SELECT auth.uid())) WITH CHECK (mother_id = (SELECT auth.uid()));
+CREATE POLICY "relationships_mother_delete" ON public.partner_relationships FOR DELETE TO authenticated USING (mother_id = (SELECT auth.uid()));
 
-CREATE POLICY "permissions_select" ON public.partner_permissions FOR SELECT USING (
-  EXISTS (SELECT 1 FROM public.partner_relationships pr WHERE pr.id = relationship_id AND (pr.mother_id = auth.uid() OR pr.partner_id = auth.uid()))
+CREATE POLICY "permissions_select" ON public.partner_permissions FOR SELECT TO authenticated USING (
+  EXISTS (SELECT 1 FROM public.partner_relationships pr WHERE pr.id = relationship_id AND (pr.mother_id = (SELECT auth.uid()) OR pr.partner_id = (SELECT auth.uid())))
 );
-CREATE POLICY "permissions_mother_manage" ON public.partner_permissions FOR ALL USING (
-  EXISTS (SELECT 1 FROM public.partner_relationships pr WHERE pr.id = relationship_id AND pr.mother_id = auth.uid())
-);
+CREATE POLICY "permissions_mother_manage" ON public.partner_permissions FOR ALL TO authenticated
+  USING (EXISTS (SELECT 1 FROM public.partner_relationships pr WHERE pr.id = relationship_id AND pr.mother_id = (SELECT auth.uid())))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.partner_relationships pr WHERE pr.id = relationship_id AND pr.mother_id = (SELECT auth.uid())));
 
-CREATE POLICY "partner_logs_select" ON public.partner_access_logs FOR SELECT USING (
-  EXISTS (SELECT 1 FROM public.partner_relationships pr WHERE pr.id = relationship_id AND pr.mother_id = auth.uid())
+CREATE POLICY "partner_logs_select" ON public.partner_access_logs FOR SELECT TO authenticated USING (
+  EXISTS (SELECT 1 FROM public.partner_relationships pr WHERE pr.id = relationship_id AND pr.mother_id = (SELECT auth.uid()))
 );
 
 -- Private Supabase Storage bucket for medical documents
@@ -195,14 +215,17 @@ VALUES (
 ON CONFLICT (id) DO NOTHING;
 
 -- Storage objects scoped strictly to user's folder `<user_id>/...`
-CREATE POLICY "medical_docs_select_own" ON storage.objects FOR SELECT USING (
-  bucket_id = 'medical-documents' AND (storage.foldername(name))[1] = auth.uid()::text
+CREATE POLICY "medical_docs_select_own" ON storage.objects FOR SELECT TO authenticated USING (
+  bucket_id = 'medical-documents' AND (storage.foldername(name))[1] = (SELECT auth.uid())::text
 );
-CREATE POLICY "medical_docs_insert_own" ON storage.objects FOR INSERT WITH CHECK (
-  bucket_id = 'medical-documents' AND (storage.foldername(name))[1] = auth.uid()::text
+CREATE POLICY "medical_docs_insert_own" ON storage.objects FOR INSERT TO authenticated WITH CHECK (
+  bucket_id = 'medical-documents' AND (storage.foldername(name))[1] = (SELECT auth.uid())::text
 );
-CREATE POLICY "medical_docs_delete_own" ON storage.objects FOR DELETE USING (
-  bucket_id = 'medical-documents' AND (storage.foldername(name))[1] = auth.uid()::text
+CREATE POLICY "medical_docs_update_own" ON storage.objects FOR UPDATE TO authenticated
+  USING (bucket_id = 'medical-documents' AND (storage.foldername(name))[1] = (SELECT auth.uid())::text)
+  WITH CHECK (bucket_id = 'medical-documents' AND (storage.foldername(name))[1] = (SELECT auth.uid())::text);
+CREATE POLICY "medical_docs_delete_own" ON storage.objects FOR DELETE TO authenticated USING (
+  bucket_id = 'medical-documents' AND (storage.foldername(name))[1] = (SELECT auth.uid())::text
 );
 
 -- Realtime publications for live dashboard & notification updates

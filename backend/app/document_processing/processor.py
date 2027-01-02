@@ -31,24 +31,32 @@ def validate_upload(mime_type: str, size_bytes: int) -> None:
         raise ValueError(f"File exceeds maximum size of {settings.MAX_UPLOAD_SIZE_MB} MB.")
 
 
+def _supabase_storage_headers(content_type: Optional[str] = None) -> dict[str, str]:
+    headers = {
+        "apikey": settings.SUPABASE_SERVICE_ROLE_KEY,
+        "Authorization": f"Bearer {settings.SUPABASE_SERVICE_ROLE_KEY}",
+    }
+    if content_type:
+        headers["Content-Type"] = content_type
+    return headers
+
+
 def save_private_file(user_id: str, filename: str, content: bytes, mime_type: str) -> tuple[str, str]:
-    """Save file to Supabase Storage if configured, otherwise private local disk."""
+    """Save file to private Supabase Storage via REST API, otherwise private local disk."""
     safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", filename)[:100]
     storage_key = f"{user_id}/{uuid.uuid4().hex}_{safe_name}"
 
     if settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY:
         try:
-            from supabase import create_client
+            import httpx
 
-            client = create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY)
-            client.storage.from_(settings.SUPABASE_STORAGE_BUCKET).upload(
-                storage_key,
-                content,
-                {"content-type": mime_type, "upsert": "false"},
-            )
-            return "supabase_storage", storage_key
+            url = f"{settings.SUPABASE_URL}/storage/v1/object/{settings.SUPABASE_STORAGE_BUCKET}/{storage_key}"
+            headers = _supabase_storage_headers(mime_type)
+            headers["x-upsert"] = "false"
+            res = httpx.post(url, headers=headers, content=content, timeout=20)
+            if res.status_code in (200, 201):
+                return "supabase_storage", storage_key
         except Exception:
-            # Fall back to local private disk if bucket unreachable in dev
             pass
 
     target = Path(settings.PRIVATE_STORAGE_DIR) / storage_key
@@ -59,10 +67,14 @@ def save_private_file(user_id: str, filename: str, content: bytes, mime_type: st
 
 def read_private_file(storage_backend: str, storage_path: str) -> bytes:
     if storage_backend == "supabase_storage" and settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY:
-        from supabase import create_client
+        import httpx
 
-        client = create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY)
-        return client.storage.from_(settings.SUPABASE_STORAGE_BUCKET).download(storage_path)
+        url = f"{settings.SUPABASE_URL}/storage/v1/object/authenticated/{settings.SUPABASE_STORAGE_BUCKET}/{storage_path}"
+        res = httpx.get(url, headers=_supabase_storage_headers(), timeout=20)
+        if res.status_code == 404:
+            raise FileNotFoundError("Document file not found")
+        res.raise_for_status()
+        return res.content
 
     full_path = (Path(settings.PRIVATE_STORAGE_DIR) / storage_path).resolve()
     base_dir = Path(settings.PRIVATE_STORAGE_DIR).resolve()
@@ -76,10 +88,10 @@ def read_private_file(storage_backend: str, storage_path: str) -> bytes:
 def delete_private_file(storage_backend: str, storage_path: str) -> None:
     try:
         if storage_backend == "supabase_storage" and settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY:
-            from supabase import create_client
+            import httpx
 
-            client = create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY)
-            client.storage.from_(settings.SUPABASE_STORAGE_BUCKET).remove([storage_path])
+            url = f"{settings.SUPABASE_URL}/storage/v1/object/{settings.SUPABASE_STORAGE_BUCKET}"
+            httpx.request("DELETE", url, headers=_supabase_storage_headers("application/json"), json={"prefixes": [storage_path]}, timeout=15)
             return
         full_path = (Path(settings.PRIVATE_STORAGE_DIR) / storage_path).resolve()
         if full_path.exists():

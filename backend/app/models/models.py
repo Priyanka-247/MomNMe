@@ -15,11 +15,35 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+
+
+class GUID(TypeDecorator):
+    """Platform-independent UUID type: native PostgreSQL UUID, SQLite String(36)."""
+
+    impl = String(36)
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(PG_UUID(as_uuid=False))
+        return dialect.type_descriptor(String(36))
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        return str(uuid.UUID(str(value)))
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        return str(value)
 
 
 def new_uuid() -> str:
@@ -33,11 +57,10 @@ def utcnow() -> datetime:
 class UserProfile(Base):
     __tablename__ = "profiles"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
     email: Mapped[Optional[str]] = mapped_column(String(255), unique=True, index=True)
     phone: Mapped[Optional[str]] = mapped_column(String(30), index=True)
-    password_hash: Mapped[Optional[str]] = mapped_column(String(255))
-    auth_provider: Mapped[str] = mapped_column(String(30), default="email")
+    auth_provider: Mapped[str] = mapped_column(String(30), default="supabase")
     full_name: Mapped[str] = mapped_column(String(160), default="")
     date_of_birth: Mapped[Optional[date]] = mapped_column(Date)
     city: Mapped[Optional[str]] = mapped_column(String(120))
@@ -61,8 +84,8 @@ class UserProfile(Base):
 class UserPreference(Base):
     __tablename__ = "user_preferences"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), unique=True, index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), unique=True, index=True)
     language: Mapped[str] = mapped_column(String(10), default="en")
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")
     dietary_preference: Mapped[str] = mapped_column(String(30), default="vegetarian")
@@ -80,8 +103,8 @@ class UserPreference(Base):
 class UserSetting(Base):
     __tablename__ = "user_settings"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), unique=True, index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), unique=True, index=True)
     show_sensitive_on_lockscreen: Mapped[bool] = mapped_column(Boolean, default=False)
     ai_save_conversations: Mapped[bool] = mapped_column(Boolean, default=True)
     analytics_opt_in: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -91,8 +114,8 @@ class UserSetting(Base):
 class EmergencyContact(Base):
     __tablename__ = "emergency_contacts"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     relationship: Mapped[Optional[str]] = mapped_column(String(60))
     phone: Mapped[str] = mapped_column(String(30))
@@ -103,8 +126,8 @@ class EmergencyContact(Base):
 class MaternalStage(Base):
     __tablename__ = "maternal_stages"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     stage: Mapped[str] = mapped_column(String(30))  # pre_pregnancy | pregnancy | postpartum
     is_current: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -116,9 +139,9 @@ class MaternalStage(Base):
 class PregnancyProfile(Base):
     __tablename__ = "pregnancy_profiles"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
-    stage_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("maternal_stages.id", ondelete="SET NULL"))
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    stage_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("maternal_stages.id", ondelete="SET NULL"))
     lmp_date: Mapped[Optional[date]] = mapped_column(Date)
     expected_delivery_date: Mapped[Optional[date]] = mapped_column(Date)
     current_week: Mapped[Optional[int]] = mapped_column(Integer)
@@ -133,9 +156,9 @@ class PregnancyProfile(Base):
 class PostpartumProfile(Base):
     __tablename__ = "postpartum_profiles"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
-    stage_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("maternal_stages.id", ondelete="SET NULL"))
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    stage_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("maternal_stages.id", ondelete="SET NULL"))
     delivery_date: Mapped[Optional[date]] = mapped_column(Date)
     delivery_type: Mapped[Optional[str]] = mapped_column(String(30))
     baby_count: Mapped[int] = mapped_column(Integer, default=1)
@@ -150,8 +173,8 @@ class PostpartumProfile(Base):
 class MenstrualCycle(Base):
     __tablename__ = "menstrual_cycles"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     period_start_date: Mapped[date] = mapped_column(Date, index=True)
     period_end_date: Mapped[Optional[date]] = mapped_column(Date)
     cycle_length_days: Mapped[Optional[int]] = mapped_column(Integer)
@@ -165,8 +188,8 @@ class MenstrualCycle(Base):
 class HealthMeasurement(Base):
     __tablename__ = "health_measurements"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     stage: Mapped[str] = mapped_column(String(30))
     measurement_type: Mapped[str] = mapped_column(String(40), index=True)
     value_primary: Mapped[Optional[float]] = mapped_column(Float)
@@ -174,14 +197,14 @@ class HealthMeasurement(Base):
     unit: Mapped[Optional[str]] = mapped_column(String(30))
     source: Mapped[str] = mapped_column(String(30), default="user_entered")
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column("metadata", JSON, default=dict)
 
 
 class HealthGoal(Base):
     __tablename__ = "health_goals"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     stage: Mapped[str] = mapped_column(String(30))
     title: Mapped[str] = mapped_column(String(200))
     category: Mapped[str] = mapped_column(String(40))
@@ -197,7 +220,7 @@ class HealthGoal(Base):
 class FoodCatalog(Base):
     __tablename__ = "food_catalog"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
     code: Mapped[str] = mapped_column(String(60), unique=True, index=True)
     name_en: Mapped[str] = mapped_column(String(160))
     name_ta: Mapped[str] = mapped_column(String(160))
@@ -218,8 +241,8 @@ class FoodNutrient(Base):
     __tablename__ = "food_nutrients"
     __table_args__ = (UniqueConstraint("food_id", "nutrient_key", name="uq_food_nutrient"),)
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    food_id: Mapped[str] = mapped_column(String(36), ForeignKey("food_catalog.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    food_id: Mapped[str] = mapped_column(GUID(), ForeignKey("food_catalog.id", ondelete="CASCADE"), index=True)
     nutrient_key: Mapped[str] = mapped_column(String(30))
     amount_per_serving: Mapped[float] = mapped_column(Float)
     unit: Mapped[str] = mapped_column(String(20))
@@ -229,8 +252,8 @@ class NutritionGoal(Base):
     __tablename__ = "nutrition_goals"
     __table_args__ = (UniqueConstraint("user_id", "stage", "nutrient_key", name="uq_user_stage_nutrient"),)
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     stage: Mapped[str] = mapped_column(String(30))
     nutrient_key: Mapped[str] = mapped_column(String(30))
     target_amount: Mapped[float] = mapped_column(Float)
@@ -242,8 +265,8 @@ class NutritionGoal(Base):
 class MealPlan(Base):
     __tablename__ = "meal_plans"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     stage: Mapped[str] = mapped_column(String(30))
     week_start_date: Mapped[date] = mapped_column(Date, index=True)
     region: Mapped[str] = mapped_column(String(120), default="Tamil Nadu")
@@ -255,10 +278,10 @@ class MealPlan(Base):
 class MealPlanItem(Base):
     __tablename__ = "meal_plan_items"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    meal_plan_id: Mapped[str] = mapped_column(String(36), ForeignKey("meal_plans.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
-    food_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("food_catalog.id", ondelete="SET NULL"))
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    meal_plan_id: Mapped[str] = mapped_column(GUID(), ForeignKey("meal_plans.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    food_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("food_catalog.id", ondelete="SET NULL"))
     food_name_en: Mapped[str] = mapped_column(String(160))
     food_name_ta: Mapped[str] = mapped_column(String(160))
     day_of_week: Mapped[int] = mapped_column(Integer)
@@ -273,10 +296,10 @@ class MealPlanItem(Base):
 class FoodLog(Base):
     __tablename__ = "food_logs"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
-    meal_plan_item_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("meal_plan_items.id", ondelete="SET NULL"), index=True)
-    food_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("food_catalog.id", ondelete="SET NULL"))
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    meal_plan_item_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("meal_plan_items.id", ondelete="SET NULL"), index=True)
+    food_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("food_catalog.id", ondelete="SET NULL"))
     log_date: Mapped[date] = mapped_column(Date, index=True)
     status: Mapped[str] = mapped_column(String(20), default="planned")  # planned | completed | missed | snoozed | replaced
     food_name: Mapped[str] = mapped_column(String(160))
@@ -291,11 +314,11 @@ class FoodLog(Base):
 class FoodReplacement(Base):
     __tablename__ = "food_replacements"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
-    missed_food_log_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("food_logs.id", ondelete="SET NULL"))
-    original_food_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("food_catalog.id", ondelete="SET NULL"))
-    selected_food_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("food_catalog.id", ondelete="SET NULL"))
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    missed_food_log_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("food_logs.id", ondelete="SET NULL"))
+    original_food_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("food_catalog.id", ondelete="SET NULL"))
+    selected_food_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("food_catalog.id", ondelete="SET NULL"))
     target_nutrient: Mapped[str] = mapped_column(String(30))
     choices_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     selected_choice_index: Mapped[Optional[int]] = mapped_column(Integer)
@@ -307,8 +330,8 @@ class FoodReplacement(Base):
 class SymptomRecord(Base):
     __tablename__ = "symptom_records"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     stage: Mapped[str] = mapped_column(String(30))
     symptom_name: Mapped[str] = mapped_column(String(120))
     severity_score: Mapped[int] = mapped_column(Integer)
@@ -322,9 +345,9 @@ class SymptomRecord(Base):
 class SymptomAssessment(Base):
     __tablename__ = "symptom_assessments"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
-    symptom_record_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("symptom_records.id", ondelete="CASCADE"))
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    symptom_record_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("symptom_records.id", ondelete="CASCADE"))
     matched_rule_id: Mapped[Optional[str]] = mapped_column(String(60))
     rule_version: Mapped[Optional[str]] = mapped_column(String(20))
     concern_level: Mapped[str] = mapped_column(String(30))
@@ -340,8 +363,8 @@ class SymptomAssessment(Base):
 class HealthAlert(Base):
     __tablename__ = "health_alerts"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     stage: Mapped[str] = mapped_column(String(30))
     severity: Mapped[str] = mapped_column(String(30))
     title: Mapped[str] = mapped_column(String(200))
@@ -349,7 +372,7 @@ class HealthAlert(Base):
     recommended_action: Mapped[str] = mapped_column(Text)
     source_rule_id: Mapped[Optional[str]] = mapped_column(String(60))
     is_dismissed: Mapped[bool] = mapped_column(Boolean, default=False)
-    related_record_id: Mapped[Optional[str]] = mapped_column(String(36))
+    related_record_id: Mapped[Optional[str]] = mapped_column(GUID())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
@@ -357,8 +380,8 @@ class HealthAlert(Base):
 class MedicalDocument(Base):
     __tablename__ = "medical_documents"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     document_type: Mapped[str] = mapped_column(String(40))
     title: Mapped[str] = mapped_column(String(200))
     storage_backend: Mapped[str] = mapped_column(String(20), default="local_private")
@@ -366,20 +389,20 @@ class MedicalDocument(Base):
     mime_type: Mapped[str] = mapped_column(String(120))
     file_size_bytes: Mapped[int] = mapped_column(Integer)
     uploaded_for: Mapped[str] = mapped_column(String(15), default="mother")
-    baby_id: Mapped[Optional[str]] = mapped_column(String(36))
+    baby_id: Mapped[Optional[str]] = mapped_column(GUID())
     document_date: Mapped[Optional[date]] = mapped_column(Date)
     extraction_status: Mapped[str] = mapped_column(String(20), default="pending")
     verification_status: Mapped[str] = mapped_column(String(30), default="user_uploaded")
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column("metadata", JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
 class DocumentExtraction(Base):
     __tablename__ = "document_extractions"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    document_id: Mapped[str] = mapped_column(String(36), ForeignKey("medical_documents.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    document_id: Mapped[str] = mapped_column(GUID(), ForeignKey("medical_documents.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     extracted_text: Mapped[Optional[str]] = mapped_column(Text)
     summary: Mapped[Optional[str]] = mapped_column(Text)
     key_fields: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
@@ -391,15 +414,15 @@ class DocumentExtraction(Base):
 class Consultation(Base):
     __tablename__ = "consultations"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     doctor_name: Mapped[str] = mapped_column(String(160))
     hospital: Mapped[Optional[str]] = mapped_column(String(200))
     consultation_date: Mapped[date] = mapped_column(Date)
     consultation_time: Mapped[Optional[str]] = mapped_column(String(20))
     purpose: Mapped[Optional[str]] = mapped_column(Text)
     notes: Mapped[Optional[str]] = mapped_column(Text)
-    document_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("medical_documents.id", ondelete="SET NULL"))
+    document_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("medical_documents.id", ondelete="SET NULL"))
     follow_up_date: Mapped[Optional[date]] = mapped_column(Date)
     voice_note_transcript: Mapped[Optional[str]] = mapped_column(Text)
     voice_note_label: Mapped[str] = mapped_column(String(160), default="Patient-created recollection (not verified doctor instruction)")
@@ -409,10 +432,10 @@ class Consultation(Base):
 class Appointment(Base):
     __tablename__ = "appointments"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     patient_type: Mapped[str] = mapped_column(String(15), default="mother")
-    baby_id: Mapped[Optional[str]] = mapped_column(String(36))
+    baby_id: Mapped[Optional[str]] = mapped_column(GUID())
     title: Mapped[str] = mapped_column(String(200))
     appointment_type: Mapped[str] = mapped_column(String(40), default="checkup")
     recommended_date: Mapped[Optional[date]] = mapped_column(Date)
@@ -421,7 +444,7 @@ class Appointment(Base):
     doctor_name: Mapped[Optional[str]] = mapped_column(String(160))
     hospital: Mapped[Optional[str]] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(20), default="upcoming")  # upcoming | completed | missed | rescheduled
-    attached_document_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("medical_documents.id", ondelete="SET NULL"))
+    attached_document_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("medical_documents.id", ondelete="SET NULL"))
     notes: Mapped[Optional[str]] = mapped_column(Text)
     next_followup_date: Mapped[Optional[date]] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -431,9 +454,9 @@ class Appointment(Base):
 class FollowupTask(Base):
     __tablename__ = "followup_tasks"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
-    appointment_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("appointments.id", ondelete="SET NULL"))
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    appointment_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("appointments.id", ondelete="SET NULL"))
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[Optional[str]] = mapped_column(Text)
     due_date: Mapped[Optional[date]] = mapped_column(Date)
@@ -446,8 +469,8 @@ class FollowupTask(Base):
 class MedicineAdherenceLog(Base):
     __tablename__ = "medicine_logs"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     medicine_name: Mapped[str] = mapped_column(String(160))
     status: Mapped[str] = mapped_column(String(20))  # taken | not_taken | later
     logged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -458,8 +481,8 @@ class MedicineAdherenceLog(Base):
 class MotherRecovery(Base):
     __tablename__ = "mother_recovery"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     bleeding_level: Mapped[Optional[str]] = mapped_column(String(20))
     pain_level: Mapped[Optional[int]] = mapped_column(Integer)
@@ -472,8 +495,8 @@ class MotherRecovery(Base):
 class MotherMood(Base):
     __tablename__ = "mother_mood"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     mood_label: Mapped[str] = mapped_column(String(30))
     mood_score: Mapped[int] = mapped_column(Integer)
@@ -488,8 +511,8 @@ class MotherMood(Base):
 class MotherSleep(Base):
     __tablename__ = "mother_sleep"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     bedtime: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     wake_time: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     duration_hours: Mapped[float] = mapped_column(Float)
@@ -503,9 +526,9 @@ class MotherSleep(Base):
 class BreastfeedingLog(Base):
     __tablename__ = "breastfeeding_logs"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
-    baby_id: Mapped[Optional[str]] = mapped_column(String(36))
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    baby_id: Mapped[Optional[str]] = mapped_column(GUID())
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     duration_minutes: Mapped[int] = mapped_column(Integer)
     side: Mapped[str] = mapped_column(String(20), default="both")
@@ -516,8 +539,8 @@ class BreastfeedingLog(Base):
 class BabyProfile(Base):
     __tablename__ = "baby_profiles"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     date_of_birth: Mapped[date] = mapped_column(Date)
     sex: Mapped[Optional[str]] = mapped_column(String(20))
@@ -532,9 +555,9 @@ class BabyProfile(Base):
 class BabyGrowth(Base):
     __tablename__ = "baby_growth"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    baby_id: Mapped[str] = mapped_column(String(36), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    baby_id: Mapped[str] = mapped_column(GUID(), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     measured_date: Mapped[date] = mapped_column(Date)
     weight_kg: Mapped[Optional[float]] = mapped_column(Float)
     length_cm: Mapped[Optional[float]] = mapped_column(Float)
@@ -545,9 +568,9 @@ class BabyGrowth(Base):
 class BabyFeeding(Base):
     __tablename__ = "baby_feeding"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    baby_id: Mapped[str] = mapped_column(String(36), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    baby_id: Mapped[str] = mapped_column(GUID(), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     feeding_type: Mapped[str] = mapped_column(String(25))
     fed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     duration_minutes: Mapped[Optional[int]] = mapped_column(Integer)
@@ -558,9 +581,9 @@ class BabyFeeding(Base):
 class BabySleep(Base):
     __tablename__ = "baby_sleep"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    baby_id: Mapped[str] = mapped_column(String(36), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    baby_id: Mapped[str] = mapped_column(GUID(), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     sleep_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     wake_time: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     duration_minutes: Mapped[Optional[int]] = mapped_column(Integer)
@@ -570,9 +593,9 @@ class BabySleep(Base):
 class BabyDiaper(Base):
     __tablename__ = "baby_diaper_logs"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    baby_id: Mapped[str] = mapped_column(String(36), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    baby_id: Mapped[str] = mapped_column(GUID(), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     diaper_type: Mapped[str] = mapped_column(String(15))
     logged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     stool_observation: Mapped[Optional[str]] = mapped_column(String(160))
@@ -582,24 +605,24 @@ class BabyDiaper(Base):
 class BabyVaccination(Base):
     __tablename__ = "baby_vaccinations"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    baby_id: Mapped[str] = mapped_column(String(36), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    baby_id: Mapped[str] = mapped_column(GUID(), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     vaccine_name: Mapped[str] = mapped_column(String(160))
     recommended_age_label: Mapped[str] = mapped_column(String(60))
     recommended_date: Mapped[Optional[date]] = mapped_column(Date)
     completed_date: Mapped[Optional[date]] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20), default="pending")
-    document_id: Mapped[Optional[str]] = mapped_column(String(36))
+    document_id: Mapped[Optional[str]] = mapped_column(GUID())
     notes: Mapped[Optional[str]] = mapped_column(Text)
 
 
 class BabyMilestone(Base):
     __tablename__ = "baby_milestones"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    baby_id: Mapped[str] = mapped_column(String(36), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    baby_id: Mapped[str] = mapped_column(GUID(), ForeignKey("baby_profiles.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     category: Mapped[str] = mapped_column(String(30))  # motor | communication | social
     milestone_name: Mapped[str] = mapped_column(String(200))
     expected_age_range: Mapped[str] = mapped_column(String(60))
@@ -612,26 +635,26 @@ class BabyMilestone(Base):
 class HealthTimelineEvent(Base):
     __tablename__ = "health_timeline_events"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     subject_type: Mapped[str] = mapped_column(String(15), default="mother")
-    baby_id: Mapped[Optional[str]] = mapped_column(String(36))
+    baby_id: Mapped[Optional[str]] = mapped_column(GUID())
     stage: Mapped[str] = mapped_column(String(30))
     event_type: Mapped[str] = mapped_column(String(50), index=True)
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[Optional[str]] = mapped_column(Text)
     event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     source: Mapped[str] = mapped_column(String(40), default="app")
-    related_record_id: Mapped[Optional[str]] = mapped_column(String(36))
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    related_record_id: Mapped[Optional[str]] = mapped_column(GUID())
+    metadata_json: Mapped[dict[str, Any]] = mapped_column("metadata", JSON, default=dict)
 
 
 # --- Partner Referral & Permissions ---
 class PartnerInvitation(Base):
     __tablename__ = "partner_invitations"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    mother_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    mother_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     referral_code: Mapped[str] = mapped_column(String(30), unique=True, index=True)
     token_hash: Mapped[str] = mapped_column(String(128))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -645,10 +668,10 @@ class PartnerRelationship(Base):
     __tablename__ = "partner_relationships"
     __table_args__ = (UniqueConstraint("mother_id", "partner_id", name="uq_mother_partner"),)
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    mother_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
-    partner_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
-    invitation_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("partner_invitations.id", ondelete="SET NULL"))
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    mother_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    partner_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    invitation_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("partner_invitations.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | approved | rejected | disconnected
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -657,8 +680,8 @@ class PartnerRelationship(Base):
 class PartnerPermission(Base):
     __tablename__ = "partner_permissions"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    relationship_id: Mapped[str] = mapped_column(String(36), ForeignKey("partner_relationships.id", ondelete="CASCADE"), unique=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    relationship_id: Mapped[str] = mapped_column(GUID(), ForeignKey("partner_relationships.id", ondelete="CASCADE"), unique=True)
     share_pregnancy_progress: Mapped[bool] = mapped_column(Boolean, default=True)
     share_appointments: Mapped[bool] = mapped_column(Boolean, default=True)
     share_food_schedule: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -675,9 +698,9 @@ class PartnerPermission(Base):
 class PartnerAccessLog(Base):
     __tablename__ = "partner_access_logs"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    relationship_id: Mapped[str] = mapped_column(String(36), ForeignKey("partner_relationships.id", ondelete="CASCADE"), index=True)
-    actor_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"))
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    relationship_id: Mapped[str] = mapped_column(GUID(), ForeignKey("partner_relationships.id", ondelete="CASCADE"), index=True)
+    actor_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"))
     action: Mapped[str] = mapped_column(String(80))
     resource: Mapped[Optional[str]] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -687,15 +710,15 @@ class PartnerAccessLog(Base):
 class Notification(Base):
     __tablename__ = "notifications"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     notification_type: Mapped[str] = mapped_column(String(30))
     title: Mapped[str] = mapped_column(String(200))
     body: Mapped[str] = mapped_column(Text)
     safe_lockscreen_body: Mapped[str] = mapped_column(String(200), default="You have a MomNMe! update. Open the app to view.")
     action_options: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list)
     related_entity_type: Mapped[Optional[str]] = mapped_column(String(40))
-    related_entity_id: Mapped[Optional[str]] = mapped_column(String(36))
+    related_entity_id: Mapped[Optional[str]] = mapped_column(GUID())
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(20), default="active")
     scheduled_for: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
@@ -706,9 +729,9 @@ class Notification(Base):
 class NotificationAction(Base):
     __tablename__ = "notification_actions"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    notification_id: Mapped[str] = mapped_column(String(36), ForeignKey("notifications.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    notification_id: Mapped[str] = mapped_column(GUID(), ForeignKey("notifications.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     action_taken: Mapped[str] = mapped_column(String(40))
     idempotency_key: Mapped[str] = mapped_column(String(120), unique=True, index=True)
     result_summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
@@ -718,8 +741,8 @@ class NotificationAction(Base):
 class NotificationPreference(Base):
     __tablename__ = "notification_preferences"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), unique=True, index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), unique=True, index=True)
     push_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     food_reminders: Mapped[bool] = mapped_column(Boolean, default=True)
     medicine_reminders: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -735,8 +758,8 @@ class NotificationPreference(Base):
 class AIConversation(Base):
     __tablename__ = "ai_conversations"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     stage: Mapped[str] = mapped_column(String(30))
     title: Mapped[str] = mapped_column(String(200), default="MomNMe! Health Chat")
     language: Mapped[str] = mapped_column(String(10), default="en")
@@ -747,9 +770,9 @@ class AIConversation(Base):
 class AIMessage(Base):
     __tablename__ = "ai_messages"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    conversation_id: Mapped[str] = mapped_column(String(36), ForeignKey("ai_conversations.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    conversation_id: Mapped[str] = mapped_column(GUID(), ForeignKey("ai_conversations.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     role: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
     tool_calls: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
@@ -760,9 +783,9 @@ class AIMessage(Base):
 class AIToolAuditLog(Base):
     __tablename__ = "ai_tool_logs"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    conversation_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("ai_conversations.id", ondelete="SET NULL"))
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    conversation_id: Mapped[Optional[str]] = mapped_column(GUID(), ForeignKey("ai_conversations.id", ondelete="SET NULL"))
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     tool_name: Mapped[str] = mapped_column(String(80))
     input_args: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(30))
@@ -772,9 +795,19 @@ class AIToolAuditLog(Base):
 class DomainEventOutbox(Base):
     __tablename__ = "domain_event_outbox"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), index=True)
     event_type: Mapped[str] = mapped_column(String(60))
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LocalCredential(Base):
+    """Used ONLY in SQLite local dev fallback when Supabase Auth is not configured."""
+
+    __tablename__ = "local_auth_credentials"
+
+    user_id: Mapped[str] = mapped_column(GUID(), ForeignKey("profiles.id", ondelete="CASCADE"), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
